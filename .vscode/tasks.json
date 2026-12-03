@@ -1,0 +1,20 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "type": "shell",
+            "label": "Build Live Wallpaper",
+            "command": "Stop-Process -Name 'WallpaperApp' -Force -ErrorAction SilentlyContinue; C:/msys64/ucrt64/bin/g++.exe -std=c++17 -O3 -s -static -municode -mwindows *.cpp modules/*.cpp -o WallpaperApp.exe -lole32 -luuid -lshell32",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        }
+    ]
+}
