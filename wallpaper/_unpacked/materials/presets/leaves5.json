@@ -1,0 +1,19 @@
+{
+	"passes" : 
+	[
+		{
+			"alphawriting" : "default",
+			"blending" : "translucent",
+			"combos" : 
+			{
+				"CUTOUT" : 0,
+				"REFRACT" : 0
+			},
+			"cullmode" : "normal",
+			"depthtest" : "disabled",
+			"depthwrite" : "disabled",
+			"shader" : "genericparticle",
+			"textures" : [ "particle/nature/rosepetals" ]
+		}
+	]
+}

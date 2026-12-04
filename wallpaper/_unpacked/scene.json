@@ -1,0 +1,337 @@
+{
+	"camera" : 
+	{
+		"center" : "0.00000 0.00000 -1.00000",
+		"eye" : "0.00000 0.00000 0.00000",
+		"up" : "0.00000 1.00000 0.00000"
+	},
+	"general" : 
+	{
+		"ambientcolor" : "0.30000 0.30000 0.30000",
+		"bloom" : true,
+		"bloomhdrfeather" : 0.1,
+		"bloomhdriterations" : 8,
+		"bloomhdrscatter" : 1.619,
+		"bloomhdrstrength" : 2.0,
+		"bloomhdrthreshold" : 1.0,
+		"bloomstrength" : 0.92000002,
+		"bloomthreshold" : 0.64999998,
+		"bloomtint" : "0.65098 0.00000 1.00000",
+		"camerafade" : true,
+		"cameraparallax" : true,
+		"cameraparallaxamount" : 0.0,
+		"cameraparallaxdelay" : 0.1,
+		"cameraparallaxmouseinfluence" : 0.40000001,
+		"camerapreview" : true,
+		"camerashake" : false,
+		"camerashakeamplitude" : 0.5,
+		"camerashakeroughness" : 1.0,
+		"camerashakespeed" : 0.67000002,
+		"clearcolor" : "0.70000 0.70000 0.70000",
+		"clearenabled" : true,
+		"farz" : 10000.0,
+		"fov" : 50.0,
+		"gravitydirection" : "0.00000 -1.00000 0.00000",
+		"gravitystrength" : 1.0,
+		"hdr" : false,
+		"nearz" : 0.0099999998,
+		"orthogonalprojection" : 
+		{
+			"height" : 1632,
+			"width" : 2912
+		},
+		"perspectiveoverridefov" : 90.0,
+		"skylightcolor" : "0.30000 0.30000 0.30000",
+		"winddirection" : "0.70700 0.70700 0.00000",
+		"windenabled" : true,
+		"windstrength" : 1.0,
+		"zoom" : 1.0
+	},
+	"objects" : 
+	[
+		{
+			"castshadow" : false,
+			"clampuvs" : true,
+			"color" : 
+			{
+				"script" : "/**\n * @param {Vec3} value\n */\nexport function update(value) {\n    const now = new Date();\n    const h = now.getHours() + now.getMinutes() / 60;\n\n    let t = 0; // 0 = day, 1 = night\n\n    // Fade in night: 18 → 20\n    if (h >= 18 && h < 20) {\n        t = (h - 18) / 2;\n    }\n    // Full night: 20 → 6\n    else if (h >= 20 || h < 6) {\n        t = 1;\n    }\n    // Fade out night: 6 → 8\n    else if (h >= 6 && h < 8) {\n        t = 1 - (h - 6) / 2;\n    }\n\n    // Colors as Vec3 (x,y,z)\n    const day   = { x: 1, y: 1, z: 1 };\n    const night = { x: 0xdd / 255, y: 0xe1 / 255, z: 0x00 / 255 };\n\n    return {\n        x: day.x * (1 - t) + night.x * t,\n        y: day.y * (1 - t) + night.y * t,\n        z: day.z * (1 - t) + night.z * t\n    };\n}\n",
+				"value" : "0.83922 0.83922 0.83922"
+			},
+			"disablepropagation" : false,
+			"effects" : 
+			[
+				{
+					"file" : "effects/foliagesway/effect.json",
+					"id" : 93,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"phase" : 0.28999999,
+								"power" : 1.08,
+								"ratio" : 0.31,
+								"scale" : 0.050000001,
+								"scrolldirection" : 0,
+								"speeduv" : 5.0,
+								"strength" : 0.37
+							},
+							"id" : 94,
+							"textures" : [ null, "masks/foliagesway_mask_f1bc88a6", null ]
+						}
+					],
+					"visible" : true
+				},
+				{
+					"file" : "effects/foliagesway/effect.json",
+					"id" : 120,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"phase" : 1,
+								"power" : 1,
+								"ratio" : 0.94999999,
+								"scale" : 0.28999999,
+								"scrolldirection" : 0.0,
+								"speeduv" : 4.0700002,
+								"strength" : 0.41
+							},
+							"id" : 121,
+							"textures" : [ null, "masks/foliagesway_mask_514b01a0", null ]
+						}
+					],
+					"visible" : true
+				},
+				{
+					"file" : "effects/shimmer/effect.json",
+					"id" : 268,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"ui_editor_properties_brightness" : 4.3099999,
+								"ui_editor_properties_color" : "0.7215686274509804 0 1",
+								"ui_editor_properties_delay" : 2.9000001,
+								"ui_editor_properties_direction" : -1.3278067,
+								"ui_editor_properties_granularity" : 5,
+								"ui_editor_properties_offset" : 0.0,
+								"ui_editor_properties_speed" : 0.44999999,
+								"ui_editor_properties_width" : 1.0
+							},
+							"id" : 269,
+							"textures" : [ null, "masks/shimmer_mask_f1777577", null, null ]
+						}
+					],
+					"visible" : true
+				},
+				{
+					"file" : "effects/depthparallax/effect.json",
+					"id" : 216,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"center" : 0,
+								"scale" : "1 1",
+								"sens" : 0
+							},
+							"id" : 217,
+							"textures" : [ null, "splash_depth" ]
+						}
+					],
+					"visible" : true
+				},
+				{
+					"file" : "effects/shine/effect.json",
+					"id" : 360,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"noiseamount" : 0.0099999998,
+								"noisescale" : 10,
+								"noisespeed" : 0.33000001,
+								"raythreshold" : 
+								{
+									"script" : "/**\n * @param {Vec3} value\n */\nexport function update(value) {\n    const now = new Date();\n    const h = now.getHours() + now.getMinutes() / 60;\n\n    let t = 0; // 0 = day, 1 = night\n\n    // Fade in night: 18 → 20\n    if (h >= 18 && h < 20) {\n        t = (h - 18) / 2;\n    }\n    // Full night: 20 → 6\n    else if (h >= 20 || h < 6) {\n        t = 1;\n    }\n    // Fade out night: 6 → 8\n    else if (h >= 6 && h < 8) {\n        t = 1 - (h - 6) / 2;\n    }\n\n    // Colors as Vec3 (x,y,z)\n    const day   = .48;\n    const night = .14;\n\n    return day * (1 - t) + night * t;\n}\n",
+									"value" : 0.14
+								}
+							},
+							"id" : 361,
+							"textures" : [ null, "masks/shine_downsample2_mask_152449b3", "particle/fog/fog2" ]
+						},
+						{
+							"constantshadervalues" : 
+							{
+								"color" : "1 0.6627450980392157 0.403921568627451",
+								"direction" : -0.58546567,
+								"rayintensity" : 0.63,
+								"raylength" : 0.0099999998,
+								"speed" : 0
+							},
+							"id" : 363
+						},
+						{
+							"constantshadervalues" : 
+							{
+								"scale" : "2 2"
+							},
+							"id" : 364
+						},
+						{
+							"combos" : 
+							{
+								"VERTICAL" : 1
+							},
+							"constantshadervalues" : 
+							{
+								"scale" : "2 2"
+							},
+							"id" : 365
+						},
+						{
+							"id" : 366
+						}
+					],
+					"visible" : true
+				}
+			],
+			"id" : 17,
+			"image" : "models/splash.json",
+			"name" : "splash",
+			"origin" : "1456.00000 816.00000 0.00000",
+			"scale" : "1.05000 1.05000 1.00000",
+			"size" : "2912.00000 1632.00000"
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 29,
+			"instanceoverride" : 
+			{
+				"alpha" : 
+				{
+					"script" : "/**\n * @param {Vec3} value\n */\nexport function update(value) {\n    const now = new Date();\n    const h = now.getHours() + now.getMinutes() / 60;\n\n    let t = 0; // 0 = day, 1 = night\n\n    // Fade in night: 18 → 20\n    if (h >= 18 && h < 20) {\n        t = (h - 18) / 2;\n    }\n    // Full night: 20 → 6\n    else if (h >= 20 || h < 6) {\n        t = 1;\n    }\n    // Fade out night: 6 → 8\n    else if (h >= 6 && h < 8) {\n        t = 1 - (h - 6) / 2;\n    }\n\n    // Colors as Vec3 (x,y,z)\n    const day   = 1;\n    const night = 0;\n\n    return day * (1 - t) + night * t;\n}\n",
+					"value" : 1.0
+				},
+				"colorn" : "0.98039 0.78431 1.00000",
+				"count" : 0.039999999,
+				"id" : 30,
+				"rate" : 0.87
+			},
+			"name" : "Sakura",
+			"origin" : "1456.00000 816.00000 0.00000",
+			"particle" : "particles/presets/leaves5.json",
+			"solid" : true
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 382,
+			"instanceoverride" : 
+			{
+				"alpha" : 
+				{
+					"script" : "/**\n * @param {Vec3} value\n */\nexport function update(value) {\n    const now = new Date();\n    const h = now.getHours() + now.getMinutes() / 60;\n\n    let t = 0; // 0 = day, 1 = night\n\n    // Fade in night: 18 → 20\n    if (h >= 18 && h < 20) {\n        t = (h - 18) / 2;\n    }\n    // Full night: 20 → 6\n    else if (h >= 20 || h < 6) {\n        t = 1;\n    }\n    // Fade out night: 6 → 8\n    else if (h >= 6 && h < 8) {\n        t = 1 - (h - 6) / 2;\n    }\n\n    // Colors as Vec3 (x,y,z)\n    const day   = 0;\n    const night = 1;\n\n    return day * (1 - t) + night * t;\n}\n",
+					"value" : 1.0
+				},
+				"count" : 0.039999999,
+				"id" : 383,
+				"lifetime" : 2.0,
+				"rate" : 0.94999999
+			},
+			"name" : "Leaves (red)",
+			"origin" : "1450.56006 810.56000 0.00000",
+			"particle" : "particles/presets/leaves1.json",
+			"solid" : true
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 35,
+			"instanceoverride" : 
+			{
+				"alpha" : 0.25,
+				"colorn" : "1.00000 0.60392 0.00000",
+				"id" : 36,
+				"size" : 1.2,
+				"speed" : 0.76999998
+			},
+			"name" : "Ember beams",
+			"origin" : "1446.97070 504.35663 0.00000",
+			"particle" : "particles/presets/ember_beams.json",
+			"solid" : true
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 41,
+			"instanceoverride" : 
+			{
+				"colorn" : "0.53725 0.21961 0.00000",
+				"count" : 2.0,
+				"id" : 42,
+				"size" : 5.0
+			},
+			"name" : "Fog (calm)",
+			"origin" : "1467.72046 953.47766 0.00000",
+			"particle" : "particles/presets/fog1.json",
+			"scale" : "2.00000 2.00000 1.00000",
+			"solid" : true
+		},
+		{
+			"angles" : "-0.00000 -0.00000 -0.50961",
+			"disablepropagation" : false,
+			"id" : 68,
+			"instanceoverride" : 
+			{
+				"count" : 0.20999999,
+				"id" : 69
+			},
+			"name" : "Rain perspective",
+			"origin" : "1502.68860 833.58484 0.00000",
+			"particle" : "particles/presets/rainperspective.json",
+			"solid" : true
+		},
+		{
+			"angles" : "0.00000 -0.00000 0.44342",
+			"disablepropagation" : false,
+			"id" : 76,
+			"instanceoverride" : 
+			{
+				"alpha" : 0.49000001,
+				"colorn" : "1.00000 0.67451 0.00000",
+				"id" : 71
+			},
+			"name" : "Light shafts 1 (old)",
+			"origin" : "1211.39087 705.57391 0.00000",
+			"parallaxDepth" : "2.00000 2.00000",
+			"particle" : "particles/presets/light_shafts_0.json",
+			"solid" : true,
+			"visible" : false
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 89,
+			"instanceoverride" : 
+			{
+				"count" : 0.33000001,
+				"id" : 90,
+				"lifetime" : 0.34,
+				"size" : 1.34
+			},
+			"name" : "Rain_secondary",
+			"origin" : "1585.11035 870.82776 0.00000",
+			"particle" : "particles/workshop/2446129945/Rain2.json",
+			"scale" : "1.43543 1.00000 1.00000",
+			"solid" : true
+		}
+	],
+	"version" : 5
+}

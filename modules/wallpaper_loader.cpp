@@ -1,123 +1,164 @@
 #include "wallpaper_loader.h"
-#include "scene_composer.h"
-#include "pkg_unpacker.h"
-#include <windows.h>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
 #include <regex>
-#include <algorithm>
+#include <sstream>
+#include <iomanip>
+#include <windows.h>
 
-using namespace std;
 namespace fs = std::filesystem;
 
-static string ExtractJsonValue(const string& json, const string& key) {
-    regex pattern("\"" + key + "\"\\s*:\\s*\"([^\"]+)\"", regex_constants::icase);
-    smatch match;
-    string result = "";
-    string::const_iterator searchStart(json.cbegin());
-
-    // Проходим по всем совпадениям, чтобы корневой "type" в конце файла перезаписал вложенный "type": "color"
-    while (regex_search(searchStart, json.cend(), match, pattern)) {
-        if (match.size() > 1) {
-            result = match[1].str();
-        }
-        searchStart = match.suffix().first;
-    }
-    return result;
+static fs::path GetAppDirectory() {
+    wchar_t exePath[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    return fs::path(exePath).parent_path();
 }
 
-static wstring Utf8ToWide(const string& str) {
-    if (str.empty()) return L"";
-    int size = MultiByteToWideChar(CP_UTF8, 0, str.c_str(), -1, nullptr, 0);
-    wstring res(size - 1, 0);
-    MultiByteToWideChar(CP_UTF8, 0, str.c_str(), -1, &res[0], size);
+static std::string ExtractJsonValue(const std::string& content, const std::string& key) {
+    std::regex re("\"" + key + "\"\\s*:\\s*\"([^\"]+)\"");
+    std::smatch match;
+    if (std::regex_search(content, match, re) && match.size() > 1) {
+        return match[1].str();
+    }
+    return "";
+}
+
+static std::string UrlEncodePath(const std::string& utf8Path) {
+    std::ostringstream escaped;
+    escaped.fill('0');
+    escaped << std::hex << std::uppercase;
+
+    for (unsigned char c : utf8Path) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~' || c == '/' || c == ':') {
+            escaped << c;
+        } else {
+            escaped << '%' << std::setw(2) << static_cast<int>(c);
+        }
+    }
+    return escaped.str();
+}
+
+static std::string WideToUtf8(const std::wstring& wstr) {
+    if (wstr.empty()) return "";
+    int size = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string res(size - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, &res[0], size, nullptr, nullptr);
     return res;
 }
 
-static wstring PathToFileUrl(const fs::path& filePath) {
-    wstring pathStr = fs::canonical(filePath).wstring();
-    replace(pathStr.begin(), pathStr.end(), L'\\', L'/');
-    return L"file:///" + pathStr;
+static std::wstring Utf8ToWide(const std::string& str) {
+    if (str.empty()) return L"";
+    int size = MultiByteToWideChar(CP_UTF8, 0, str.c_str(), -1, nullptr, 0);
+    std::wstring res(size - 1, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, str.c_str(), -1, &res[0], size);
+    return res; 
 }
 
-static bool IsVideoExtension(const fs::path& p) {
-    wstring ext = p.extension().wstring();
-    transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
-    return (ext == L".mp4" || ext == L".webm" || ext == L".mkv" || ext == L".mov" || ext == L".avi");
+static std::wstring PathToFileUrl(const fs::path& filePath) { 
+    fs::path absPath = fs::weakly_canonical(filePath);
+    std::string raw = WideToUtf8(absPath.generic_wstring());
+    std::string url = "file:///" + UrlEncodePath(raw);
+    return Utf8ToWide(url);
 }
 
-wstring ResolveWallpaperUrl(bool& isVideo) {
+
+static bool RunPythonSceneParser(const fs::path& appDir, const fs::path& wpDir, fs::path& outHtml) {
+    fs::path scriptPath = appDir / "modules" / "we_parser.py";
+    if (!fs::exists(scriptPath)) {
+        return false;
+    }
+
+    std::wstring cmd = L"python \"" + scriptPath.wstring() + L"\" \"" + wpDir.wstring() + L"\"";
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+
+    WaitForSingleObject(pi.hProcess, 30000);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    fs::path generatedHtml = wpDir / "_unpacked" / "index.html";
+    if (exitCode == 0 && fs::exists(generatedHtml)) {
+        outHtml = generatedHtml;
+        return true;
+    }
+    return false;
+}
+
+std::wstring ResolveWallpaperUrl(bool& isVideo) {
     isVideo = false;
+    fs::path appDir = GetAppDirectory();
+    fs::path wallpaperDir = appDir / "wallpaper";
 
-    wchar_t exePath[MAX_PATH];
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    fs::path wallpaperDir = fs::path(exePath).parent_path() / L"wallpaper";
-
-    if (!fs::exists(wallpaperDir)) {
-        MessageBoxW(nullptr, L"Не найдена папка wallpaper!", L"Ошибка", MB_ICONERROR);
+    if (!fs::exists(wallpaperDir) || !fs::is_directory(wallpaperDir)) {
         return L"";
     }
 
-    // 1. Сначала проверяем наличие кастомной 2.5D-сцены (custom_scene.json)
-    fs::path customScenePath = wallpaperDir / L"custom_scene.json";
-    if (fs::exists(customScenePath)) {
-        return BuildCustom2DScene(wallpaperDir, customScenePath);
+    fs::path projectJson = wallpaperDir / "project.json";
+    std::string wpType;
+    std::string mainFile;
+
+    if (fs::exists(projectJson)) {
+        std::ifstream f(projectJson);
+        std::stringstream buf;
+        buf << f.rdbuf();
+        std::string content = buf.str();
+
+        wpType = ExtractJsonValue(content, "type");
+        mainFile = ExtractJsonValue(content, "file");
+        for (auto& ch : wpType) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
 
-    // 2. Читаем стандартный project.json
-    fs::path jsonPath = wallpaperDir / L"project.json";
-    string type = "";
-    string targetFile = "index.html";
-
-    if (fs::exists(jsonPath)) {
-        ifstream file(jsonPath);
-        stringstream buffer;
-        buffer << file.rdbuf();
-        string content = buffer.str();
-
-        type = ExtractJsonValue(content, "type");
-        string parsedFile = ExtractJsonValue(content, "file");
-
-        transform(type.begin(), type.end(), type.begin(), ::tolower);
-        if (!parsedFile.empty()) targetFile = parsedFile;
-    }
-
-    // 3. Проверяем нативную сцену Wallpaper Engine (scene.pkg)
-    fs::path pkgFile = wallpaperDir / L"scene.pkg";
-    if (type == "scene" || targetFile == "scene.json" || fs::exists(pkgFile)) {
-        fs::path unpackedDir = wallpaperDir / L"_unpacked";
-        if (fs::exists(pkgFile) && !fs::exists(unpackedDir)) {
-            UnpackPkgArchive(pkgFile, unpackedDir);
+    // 1. Видеообои
+    if (wpType == "video" && !mainFile.empty()) {
+        fs::path videoPath = wallpaperDir / fs::path(Utf8ToWide(mainFile));
+        if (fs::exists(videoPath)) {
+            isVideo = true;
+            return fs::weakly_canonical(videoPath).wstring();
         }
+    }
 
-        wstring sceneUrl = BuildUnpackedWeScene(wallpaperDir, unpackedDir);
-        if (!sceneUrl.empty()) {
-            return sceneUrl;
+    // 2. Веб-обои (HTML)
+    if (wpType == "web" && !mainFile.empty()) {
+        fs::path htmlPath = wallpaperDir / fs::path(Utf8ToWide(mainFile));
+        if (fs::exists(htmlPath)) {
+            return PathToFileUrl(htmlPath);
         }
+    }
 
-        fs::path preview = wallpaperDir / L"preview.jpg";
-        if (fs::exists(preview)) {
-            return PathToFileUrl(preview);
+    // 3. 2D-сцена Wallpaper Engine (scene.pkg) -> передаем в Python
+    fs::path pkgFile = wallpaperDir / "scene.pkg";
+    if (wpType == "scene" || fs::exists(pkgFile)) {
+        fs::path generatedHtml;
+        if (RunPythonSceneParser(appDir, wallpaperDir, generatedHtml)) {
+            return PathToFileUrl(generatedHtml);
         }
+    }
+    // 4. Резервный поиск одиночных файлов в папке
+    for (const auto& entry : fs::directory_iterator(wallpaperDir)) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = entry.path().extension().string();
+        for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
 
-        MessageBoxW(nullptr, L"Не удалось загрузить сцену и не найден preview.jpg", L"Ошибка", MB_ICONERROR);
-        return L"";
+        if (ext == ".mp4" || ext == ".webm" || ext == ".mkv") {
+            isVideo = true;
+            return fs::weakly_canonical(entry.path()).wstring();
+        }
+        if (ext == ".html" || ext == ".htm") {
+            return PathToFileUrl(entry.path());
+        }
     }
 
-    // 4. Проверяем targetFile для web и video обоев
-    fs::path fullTargetPath = wallpaperDir / Utf8ToWide(targetFile);
-    if (!fs::exists(fullTargetPath)) {
-        MessageBoxW(nullptr, (L"Файл обоев не найден:\n" + fullTargetPath.wstring()).c_str(), L"Ошибка", MB_ICONERROR);
-        return L"";
-    }
-
-    // 5. Если это видеообои — передаем прямой путь для нативного плеера libmpv
-    if (type == "video" || IsVideoExtension(fullTargetPath)) {
-        isVideo = true;
-        return fs::canonical(fullTargetPath).wstring();
-    }
-
-    // 6. Если это веб-обои (type == "web") — возвращаем file:/// URL для WebView2
-    return PathToFileUrl(fullTargetPath);
+    return L"";
 }

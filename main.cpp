@@ -57,6 +57,7 @@ public:
 
 // Полная очистка всех движков и возврат стандартных обоев Windows
 void CleanupAndExit(HWND hwnd) {
+    KillTimer(hwnd, 1);
     StopVideoWallpaper();
 
     if (webview) {
@@ -73,6 +74,7 @@ void CleanupAndExit(HWND hwnd) {
     DestroyWindow(hwnd);
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, nullptr, SPIF_SENDCHANGE);
 }
+
 
 HWND GetWorkerW() {
     HWND progman = FindWindowW(L"Progman", nullptr);
@@ -141,7 +143,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (HandleTrayMessage(hwnd, msg, wParam, lParam, [hwnd]() { CleanupAndExit(hwnd); })) {
         return 0;
     }
-
+    
     switch (msg) {
     case WM_SIZE:
         if (webviewController) {
@@ -155,10 +157,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         RemoveTrayIcon();
         PostQuitMessage(0);
         return 0;
+
+    case WM_TIMER:
+    if (wParam == 1 && webview != nullptr) {
+        POINT pt;
+        if (GetCursorPos(&pt)) {
+            int sw = GetSystemMetrics(SM_CXSCREEN);
+            int sh = GetSystemMetrics(SM_CYSCREEN);
+            if (sw > 0 && sh > 0) {
+                double nx = (static_cast<double>(pt.x) / sw - 0.5) * 2.0;
+                double ny = (static_cast<double>(pt.y) / sh - 0.5) * 2.0;
+                wchar_t js[128];
+                swprintf_s(js, L"if(window.onDesktopMouse)window.onDesktopMouse(%.4f,%.4f);", nx, ny);
+                webview->ExecuteScript(js, nullptr);
+            }
+        }
+    }
+    return 0;
+
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
-
+ 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -192,6 +212,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         StartVideoWallpaper(hwnd, target);
     } else if (!target.empty()) {
         InitWebView(hwnd, target);
+        SetTimer(hwnd, 1, 33, nullptr);
     }
 
     MSG msg = {};

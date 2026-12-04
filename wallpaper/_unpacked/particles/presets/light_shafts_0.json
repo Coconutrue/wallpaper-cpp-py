@@ -1,0 +1,113 @@
+{
+	"children" : null,
+	"controlpoint" : 
+	[
+		{
+			"angles" : null,
+			"id" : 0
+		},
+		{
+			"angles" : null,
+			"id" : 1
+		},
+		{
+			"angles" : null,
+			"id" : 2
+		},
+		{
+			"angles" : null,
+			"id" : 3
+		},
+		{
+			"angles" : null,
+			"id" : 4
+		},
+		{
+			"angles" : null,
+			"id" : 5
+		},
+		{
+			"angles" : null,
+			"id" : 6
+		},
+		{
+			"angles" : null,
+			"id" : 7
+		}
+	],
+	"emitter" : 
+	[
+		{
+			"distancemax" : 0,
+			"distancemin" : 0,
+			"id" : 8,
+			"name" : "sphererandom",
+			"origin" : "-70 0 0",
+			"rate" : 0.2
+		}
+	],
+	"initializer" : 
+	[
+		{
+			"id" : 2,
+			"max" : 20,
+			"min" : 8,
+			"name" : "lifetimerandom"
+		},
+		{
+			"id" : 3,
+			"max" : 1000,
+			"min" : 850,
+			"name" : "sizerandom"
+		},
+		{
+			"id" : 4,
+			"max" : "20 10 0",
+			"min" : "20 10 0",
+			"name" : "velocityrandom"
+		},
+		{
+			"id" : 5,
+			"max" : "170 110 40",
+			"min" : "110 92 20",
+			"name" : "colorrandom"
+		},
+		{
+			"id" : 6,
+			"max" : "0 0 0",
+			"name" : "rotationrandom"
+		},
+		{
+			"id" : 7,
+			"max" : "0 0 -0.05",
+			"min" : "0 0 -0.05",
+			"name" : "angularvelocityrandom"
+		}
+	],
+	"material" : "materials/presets/light_shafts_0.json",
+	"maxcount" : 16,
+	"operator" : 
+	[
+		{
+			"id" : 9,
+			"name" : "movement"
+		},
+		{
+			"fadeintime" : 0.1,
+			"id" : 10,
+			"name" : "alphafade"
+		},
+		{
+			"id" : 11,
+			"name" : "angularmovement"
+		}
+	],
+	"renderer" : 
+	[
+		{
+			"id" : 1,
+			"name" : "sprite"
+		}
+	],
+	"starttime" : 10
+}

@@ -1,0 +1,1884 @@
+﻿
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\pkg_unpacker.cpp ===
+#include "pkg_unpacker.h"
+#include <fstream>
+#include <vector>
+#include <string>
+#include <cstdint>
+
+using namespace std;
+namespace fs = std::filesystem;
+
+
+
+
+struct PkgEntry {
+    string filename;
+    uint32_t offset;
+    uint32_t size;
+};
+
+
+
+
+
+
+static string ReadPrefixedString(ifstream& file) {
+    uint32_t length = 0;
+    file.read(reinterpret_cast<char*>(&length), sizeof(length));
+    if (!file || length == 0 || length > 1024) return "";
+
+    string str(length, '\0');
+    file.read(&str[0], length);
+    return str;
+}
+
+
+
+
+
+
+bool UnpackPkgArchive(const fs::path& pkgPath, const fs::path& outputDir) {
+    ifstream file(pkgPath, ios::binary);
+    if (!file.is_open()) return false;
+
+    string magic = ReadPrefixedString(file);
+    if (magic.rfind("PKGV", 0) != 0) {
+        return false;
+    }
+
+    uint32_t fileCount = 0;
+    file.read(reinterpret_cast<char*>(&fileCount), sizeof(fileCount));
+    if (!file || fileCount == 0 || fileCount > 100000) return false;
+
+    vector<PkgEntry> entries;
+    entries.reserve(fileCount);
+
+    for (uint32_t i = 0; i < fileCount; ++i) {
+        PkgEntry entry;
+        entry.filename = ReadPrefixedString(file);
+        file.read(reinterpret_cast<char*>(&entry.offset), sizeof(entry.offset));
+        file.read(reinterpret_cast<char*>(&entry.size), sizeof(entry.size));
+        entries.push_back(entry);
+    }
+
+    streampos dataStartPos = file.tellg();
+    fs::create_directories(outputDir);
+
+    for (const auto& entry : entries) {
+        fs::path outFilePath = outputDir / fs::u8path(entry.filename);
+        if (outFilePath.has_parent_path()) {
+            fs::create_directories(outFilePath.parent_path());
+        }
+
+        file.seekg(dataStartPos + static_cast<streamoff>(entry.offset));
+
+        vector<char> buffer(entry.size);
+        file.read(buffer.data(), entry.size);
+
+        ofstream outFile(outFilePath, ios::binary);
+        if (outFile.is_open()) {
+            outFile.write(buffer.data(), entry.size);
+        }
+    }
+
+    return true;
+}
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\pkg_unpacker.h ===
+#pragma once
+#include <filesystem>
+
+bool UnpackPkgArchive(const std::filesystem::path& pkgPath, const std::filesystem::path& outputDir);
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\scene.html ===
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+  <canvas id="ptcanvas"></canvas>
+  <script src="scene_config.js"></script>
+  <script src="scene.js"></script>
+</body>
+</html>
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\scene_composer.cpp ===
+#include "scene_composer.h"
+#include "tex_converter.h"
+#include <windows.h>
+#include <fstream>
+#include <sstream>
+#include <algorithm>
+
+using namespace std;
+namespace fs = std::filesystem;
+
+static wstring PathToFileUrl(const fs::path& filePath) {
+    wstring pathStr = fs::canonical(filePath).wstring();
+    replace(pathStr.begin(), pathStr.end(), L'\\', L'/');
+    return L"file:///" + pathStr;
+}
+
+wstring BuildCustom2DScene(const fs::path& wallpaperDir, const fs::path& jsonPath) {
+    ifstream jsonFile(jsonPath);
+    if (!jsonFile.is_open()) return L"";
+    stringstream buffer;
+    buffer << jsonFile.rdbuf();
+    string sceneJson = buffer.str();
+
+    fs::path outputHtml = wallpaperDir / L"_custom_scene.html";
+    ofstream html(outputHtml);
+    if (!html.is_open()) return L"";
+
+    html << R"HTML(<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; overflow: hidden; user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<script>
+const SCENE_DATA = )HTML" << sceneJson << R"HTML(;
+
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+
+let width = canvas.width = window.innerWidth;
+let height = canvas.height = window.innerHeight;
+
+window.addEventListener('resize', () => {
+  width = canvas.width = window.innerWidth;
+  height = canvas.height = window.innerHeight;
+});
+
+let targetMouseX = 0, targetMouseY = 0;
+let currentMouseX = 0, currentMouseY = 0;
+
+window.updateMouse = function(nx, ny) {
+  targetMouseX = nx;
+  targetMouseY = ny;
+};
+
+window.addEventListener('mousemove', (e) => {
+  targetMouseX = (e.clientX / width) * 2 - 1;
+  targetMouseY = (e.clientY / height) * 2 - 1;
+});
+
+const layers = (SCENE_DATA.layers || []).map(layer => {
+  const img = new Image();
+  img.src = layer.image;
+  return { ...layer, img, loaded: false };
+});
+layers.forEach(l => l.img.onload = () => { l.loaded = true; });
+
+const pCfg = SCENE_DATA.particles || { enabled: false };
+const particles = [];
+if (pCfg.enabled) {
+  const count = pCfg.count || 50;
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      r: (Math.random() * 0.6 + 0.4) * (pCfg.size || 3),
+      vx: (Math.random() - 0.5) * (pCfg.speedX || 0.5),
+      vy: (Math.random() * 0.5 + 0.5) * (pCfg.speedY || 1.5),
+      alpha: Math.random() * 0.6 + 0.2
+    });
+  }
+}
+
+let startTime = performance.now();
+
+function render(now) {
+  const time = (now - startTime) * 0.001;
+
+  currentMouseX += (targetMouseX - currentMouseX) * 0.08;
+  currentMouseY += (targetMouseY - currentMouseY) * 0.08;
+
+  ctx.fillStyle = SCENE_DATA.backgroundColor || '#000000';
+  ctx.fillRect(0, 0, width, height);
+
+  for (const l of layers) {
+    if (!l.loaded) continue;
+
+    const scale = l.scale || 1.0;
+    const parallax = l.parallax || 0;
+    const swaySpeed = l.swaySpeed || 0;
+    const swayAmount = l.swayAmount || 0;
+
+    const offsetX = -currentMouseX * parallax + Math.sin(time * swaySpeed) * swayAmount;
+    const offsetY = -currentMouseY * parallax + Math.cos(time * swaySpeed * 0.8) * (swayAmount * 0.5);
+
+    const imgRatio = l.img.width / l.img.height;
+    const screenRatio = width / height;
+    let drawW, drawH;
+
+    if (screenRatio > imgRatio) {
+      drawW = width * scale;
+      drawH = (width / imgRatio) * scale;
+    } else {
+      drawH = height * scale;
+      drawW = (height * imgRatio) * scale;
+    }
+
+    const centerX = width * (l.x !== undefined ? l.x : 0.5);
+    const centerY = height * (l.y !== undefined ? l.y : 0.5);
+
+    ctx.drawImage(
+      l.img,
+      centerX - drawW * 0.5 + offsetX,
+      centerY - drawH * 0.5 + offsetY,
+      drawW,
+      drawH
+    );
+  }
+
+  if (pCfg.enabled) {
+    ctx.fillStyle = pCfg.color || '#ffffff';
+    for (const p of particles) {
+      p.x += p.vx - currentMouseX * 0.3;
+      p.y += p.vy;
+
+      if (p.y > height) { p.y = -10; p.x = Math.random() * width; }
+      if (p.x > width) p.x = 0;
+      if (p.x < 0) p.x = width;
+
+      ctx.globalAlpha = p.alpha;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1.0;
+  }
+
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>)HTML";
+
+    html.close();
+    return PathToFileUrl(outputHtml);
+}
+
+wstring BuildUnpackedWeScene(const fs::path& wallpaperDir, const fs::path& unpackedDir) {
+    fs::path convertedDir = unpackedDir / L"_converted_textures";
+    fs::path materialsDir = unpackedDir / L"materials";
+
+    wstring bgUrl = L"";
+    wstring maskUrl = L"";
+
+    if (fs::exists(materialsDir)) {
+        for (const auto& entry : fs::directory_iterator(materialsDir)) {
+            if (entry.path().extension() == L".tex") {
+                fs::path imgPath = ConvertTexToImage(entry.path(), convertedDir);
+                if (!imgPath.empty()) {
+                    wstring stem = imgPath.stem().wstring();
+                    if (stem.find(L"pulse_mask") != wstring::npos) {
+                        maskUrl = PathToFileUrl(imgPath);
+                    } else {
+                        bgUrl = PathToFileUrl(imgPath);
+                    }
+                }
+            }
+        }
+    }
+
+    if (bgUrl.empty()) return L"";
+
+    wstring soundUrl = L"";
+    fs::path soundsDir = unpackedDir / L"sounds";
+    if (fs::exists(soundsDir)) {
+        for (const auto& entry : fs::directory_iterator(soundsDir)) {
+            if (entry.is_regular_file()) {
+                soundUrl = PathToFileUrl(entry.path());
+                break;
+            }
+        }
+    }
+
+    auto toUtf8 = [](const wstring& w) -> string {
+        if (w.empty()) return "";
+        int sz = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+        string s(sz - 1, 0);
+        WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, &s[0], sz, nullptr, nullptr);
+        return s;
+    };
+
+    fs::path outputHtml = wallpaperDir / L"_we_scene.html";
+    ofstream html(outputHtml);
+    html << R"HTML(<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; overflow: hidden; background: #000; user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+)HTML";
+
+    if (!soundUrl.empty()) {
+        html << "<audio id=\"bgm\" src=\"" << toUtf8(soundUrl) << "\" autoplay loop></audio>\n";
+    }
+
+    html << R"HTML(<script>
+const bgm = document.getElementById('bgm');
+if (bgm) { bgm.volume = 0.5; }
+
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+let width = canvas.width = window.innerWidth;
+let height = canvas.height = window.innerHeight;
+
+window.addEventListener('resize', () => {
+  width = canvas.width = window.innerWidth;
+  height = canvas.height = window.innerHeight;
+});
+
+const bgImg = new Image();
+bgImg.src = ")HTML" << toUtf8(bgUrl) << R"HTML(";
+
+const maskImg = new Image();
+const hasMask = ")HTML" << toUtf8(maskUrl) << R"HTML(" !== "";
+if (hasMask) maskImg.src = ")HTML" << toUtf8(maskUrl) << R"HTML(";
+
+const embers = [];
+for (let i = 0; i < 65; i++) {
+  embers.push({
+    x: Math.random() * width,
+    y: Math.random() * height,
+    r: Math.random() * 2.2 + 0.8,
+    vy: -(Math.random() * 1.1 + 0.4),
+    vx: (Math.random() - 0.5) * 0.5,
+    phase: Math.random() * Math.PI * 2
+  });
+}
+
+function drawCover(img, alpha = 1.0, composite = 'source-over') {
+  if (!img.complete || img.naturalWidth === 0) return;
+  const imgRatio = img.naturalWidth / img.naturalHeight;
+  const screenRatio = width / height;
+  let drawW, drawH;
+  if (screenRatio > imgRatio) {
+    drawW = width;
+    drawH = width / imgRatio;
+  } else {
+    drawH = height;
+    drawW = height * imgRatio;
+  }
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.globalCompositeOperation = composite;
+  ctx.drawImage(img, (width - drawW) * 0.5, (height - drawH) * 0.5, drawW, drawH);
+  ctx.restore();
+}
+
+function render(now) {
+  const t = now * 0.001;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, width, height);
+
+  drawCover(bgImg, 1.0, 'source-over');
+
+  if (hasMask) {
+    const pulse = (Math.sin(t * 1.97) + 1) * 0.5;
+    drawCover(maskImg, 0.25 + pulse * 0.65, 'lighter');
+  }
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const e of embers) {
+    e.y += e.vy;
+    e.x += e.vx + Math.sin(t * 2 + e.phase) * 0.25;
+    if (e.y < -10) { e.y = height + 10; e.x = Math.random() * width; }
+    if (e.x < 0) e.x = width;
+    if (e.x > width) e.x = 0;
+
+    const flicker = 0.5 + 0.5 * Math.sin(t * 5 + e.phase);
+    ctx.fillStyle = `rgba(255, 175, 50, ${0.35 + flicker * 0.55})`;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  requestAnimationFrame(render);
+}
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>)HTML";
+    html.close();
+
+    return PathToFileUrl(outputHtml);
+}
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\scene_composer.h ===
+#pragma once
+#include <filesystem>
+#include <string>
+
+std::wstring BuildCustom2DScene(const std::filesystem::path& wallpaperDir, const std::filesystem::path& jsonPath);
+std::wstring BuildUnpackedWeScene(const std::filesystem::path& wallpaperDir, const std::filesystem::path& unpackedDir);
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\tex_converter.cpp ===
+#include "tex_converter.h"
+#include <fstream>
+#include <vector>
+#include <algorithm>
+#include <cstdint>
+
+using namespace std;
+namespace fs = std::filesystem;
+
+fs::path ConvertTexToImage(const fs::path& texPath, const fs::path& outputDir) {
+    ifstream file(texPath, ios::binary);
+    if (!file.is_open()) return "";
+
+    vector<uint8_t> data((istreambuf_iterator<char>(file)), istreambuf_iterator<char>());
+    if (data.size() < 32) return "";
+
+    // РЎРёРіРЅР°С‚СѓСЂР° JPEG: FF D8 FF
+    const vector<uint8_t> jpgSig = { 0xFF, 0xD8, 0xFF };
+    // РЎРёРіРЅР°С‚СѓСЂР° PNG: 89 50 4E 47 0D 0A 1A 0A
+    const vector<uint8_t> pngSig = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+
+    fs::create_directories(outputDir);
+
+    // 1. РС‰РµРј JPEG РІРЅСѓС‚СЂРё .tex
+    auto itJpg = search(data.begin(), data.end(), jpgSig.begin(), jpgSig.end());
+    if (itJpg != data.end()) {
+        fs::path outPath = outputDir / (texPath.stem().wstring() + L".jpg");
+        ofstream out(outPath, ios::binary);
+        out.write(reinterpret_cast<const char*>(&(*itJpg)), distance(itJpg, data.end()));
+        return outPath;
+    }
+
+    // 2. РС‰РµРј PNG РІРЅСѓС‚СЂРё .tex
+    auto itPng = search(data.begin(), data.end(), pngSig.begin(), pngSig.end());
+    if (itPng != data.end()) {
+        fs::path outPath = outputDir / (texPath.stem().wstring() + L".png");
+        ofstream out(outPath, ios::binary);
+        out.write(reinterpret_cast<const char*>(&(*itPng)), distance(itPng, data.end()));
+        return outPath;
+    }
+
+    return "";
+}
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\tex_converter.h ===
+#pragma once
+#include <filesystem>
+
+// РР·РІР»РµРєР°РµС‚ РІСЃС‚СЂРѕРµРЅРЅРѕРµ РёР·РѕР±СЂР°Р¶РµРЅРёРµ (JPG РёР»Рё PNG) РёР· .tex С„Р°Р№Р»Р° Wallpaper Engine.
+// РЎРѕС…СЂР°РЅСЏРµС‚ СЂРµР·СѓР»СЊС‚Р°С‚ РІ outputDir СЃ С‚РµРј Р¶Рµ РёРјРµРЅРµРј Рё СЂР°СЃС€РёСЂРµРЅРёРµРј .jpg РёР»Рё .png.
+// Р’РѕР·РІСЂР°С‰Р°РµС‚ РїСѓС‚СЊ Рє СЃРѕС…СЂР°РЅРµРЅРЅРѕР№ РєР°СЂС‚РёРЅРєРµ (РёР»Рё РїСѓСЃС‚РѕР№ РїСѓС‚СЊ РїСЂРё РѕС€РёР±РєРµ).
+std::filesystem::path ConvertTexToImage(const std::filesystem::path& texPath, const std::filesystem::path& outputDir);
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\tray.cpp ===
+#include "tray.h"
+#include <shellapi.h>
+
+static NOTIFYICONDATAW nid = {};
+
+
+
+
+
+
+void InitTrayIcon(HWND hwnd) {
+    nid.cbSize = sizeof(NOTIFYICONDATAW);
+    nid.hWnd = hwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAYICON;
+    nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wcscpy(nid.szTip, L"Live Web Wallpaper (РљР»РёРєРЅРёС‚Рµ РґР»СЏ РјРµРЅСЋ)");
+    Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+
+
+
+
+
+void RemoveTrayIcon() {
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+}
+
+
+
+
+
+
+//РѕСЂР±СЂР°Р±РѕС‚РєР° РєР»РёРєРѕРІ РІ РјРµРЅСЋС€РєРµ РёР· С‚СЂРµСЏ
+bool HandleTrayMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, std::function<void()> onExit) {
+    if (msg == WM_TRAYICON) {
+        if (lParam == WM_RBUTTONUP || lParam == WM_LBUTTONUP) {
+            POINT pt;
+            GetCursorPos(&pt);
+            HMENU hMenu = CreatePopupMenu();
+            AppendMenuW(hMenu, MF_STRING, ID_TRAY_EXIT, L"Р’С‹С…РѕРґ РёР· РѕР±РѕРµРІ");
+
+            SetForegroundWindow(hwnd);
+            TrackPopupMenu(hMenu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+            DestroyMenu(hMenu);
+        }
+        return true;
+    }
+
+    if (msg == WM_COMMAND && LOWORD(wParam) == ID_TRAY_EXIT) {
+        RemoveTrayIcon();
+        if (onExit) {
+            onExit();
+        }
+        return true;
+    }
+
+    return false;
+}
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\tray.h ===
+#pragma once
+#include <windows.h>
+#include <functional>
+
+#define WM_TRAYICON (WM_USER + 1)
+#define ID_TRAY_EXIT 1001
+
+// Р”РѕР±Р°РІР»СЏРµС‚ РёРєРѕРЅРєСѓ РІ СЃРёСЃС‚РµРјРЅС‹Р№ С‚СЂРµР№
+void InitTrayIcon(HWND hwnd);
+
+// РЈРґР°Р»СЏРµС‚ РёРєРѕРЅРєСѓ РёР· СЃРёСЃС‚РµРјРЅРѕРіРѕ С‚СЂРµСЏ
+void RemoveTrayIcon();
+
+// РћР±СЂР°Р±Р°С‚С‹РІР°РµС‚ СЃРѕРѕР±С‰РµРЅРёСЏ РєР»РёРєРѕРІ РїРѕ РёРєРѕРЅРєРµ Рё РІС‹Р±РѕСЂР° РїСѓРЅРєС‚РѕРІ РјРµРЅСЋ.
+// Р’РѕР·РІСЂР°С‰Р°РµС‚ true, РµСЃР»Рё СЃРѕРѕР±С‰РµРЅРёРµ РѕР±СЂР°Р±РѕС‚Р°РЅРѕ РјРѕРґСѓР»РµРј С‚СЂРµСЏ.
+bool HandleTrayMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, std::function<void()> onExit);
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\video_player.cpp ===
+#include "video_player.h"
+#include <cstdint>
+#include <string>
+
+using namespace std;
+
+// РњРёРЅРёРјР°Р»СЊРЅС‹Рµ РѕР±СЉСЏРІР»РµРЅРёСЏ API libmpv (С‡С‚РѕР±С‹ РЅРµ С‚Р°С‰РёС‚СЊ РІРЅРµС€РЅРёРµ Р·Р°РіРѕР»РѕРІРєРё)
+struct mpv_handle;
+typedef mpv_handle* (*mpv_create_fn)();
+typedef int (*mpv_initialize_fn)(mpv_handle* ctx);
+typedef int (*mpv_set_option_string_fn)(mpv_handle* ctx, const char* name, const char* data);
+typedef int (*mpv_set_option_fn)(mpv_handle* ctx, const char* name, int format, void* data);
+typedef int (*mpv_command_fn)(mpv_handle* ctx, const char** args);
+typedef void (*mpv_terminate_destroy_fn)(mpv_handle* ctx);
+
+static HMODULE hMpvDll = nullptr;
+static mpv_handle* mpvCtx = nullptr;
+static mpv_set_option_string_fn p_mpv_set_option_string = nullptr;
+static mpv_command_fn p_mpv_command = nullptr;
+static mpv_terminate_destroy_fn p_mpv_terminate_destroy = nullptr;
+
+static string WideToUtf8(const wstring& wstr) {
+    if (wstr.empty()) return "";
+    int size = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    string res(size - 1, 0);
+    WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, &res[0], size, nullptr, nullptr);
+    return res;
+}
+
+bool StartVideoWallpaper(HWND hwnd, const wstring& videoFilePath) {
+    StopVideoWallpaper();
+
+    hMpvDll = LoadLibraryW(L"libmpv-2.dll");
+    if (!hMpvDll) {
+        MessageBoxW(hwnd, L"РќРµ РЅР°Р№РґРµРЅ С„Р°Р№Р» libmpv-2.dll СЂСЏРґРѕРј СЃ .exe!", L"РћС€РёР±РєР° РІРёРґРµРѕРїР»РµРµСЂР°", MB_ICONERROR);
+        return false;
+    }
+
+    auto p_mpv_create = (mpv_create_fn)GetProcAddress(hMpvDll, "mpv_create");
+    auto p_mpv_initialize = (mpv_initialize_fn)GetProcAddress(hMpvDll, "mpv_initialize");
+    auto p_mpv_set_option = (mpv_set_option_fn)GetProcAddress(hMpvDll, "mpv_set_option");
+    p_mpv_set_option_string = (mpv_set_option_string_fn)GetProcAddress(hMpvDll, "mpv_set_option_string");
+    p_mpv_command = (mpv_command_fn)GetProcAddress(hMpvDll, "mpv_command");
+    p_mpv_terminate_destroy = (mpv_terminate_destroy_fn)GetProcAddress(hMpvDll, "mpv_terminate_destroy");
+
+    if (!p_mpv_create || !p_mpv_initialize || !p_mpv_set_option || !p_mpv_set_option_string || !p_mpv_command) {
+        return false;
+    }
+
+    mpvCtx = p_mpv_create();
+    if (!mpvCtx) return false;
+
+    // 1. Р’СЃС‚СЂР°РёРІР°РµРј РІС‹РІРѕРґ РІРёРґРµРѕ РЅР°РїСЂСЏРјСѓСЋ РІ РЅР°С€Рµ РѕРєРЅРѕ WorkerW (С„РѕСЂРјР°С‚ MPV_FORMAT_INT64 = 4)
+    int64_t wid = reinterpret_cast<int64_t>(hwnd);
+    p_mpv_set_option(mpvCtx, "wid", 4, &wid);
+
+    // 2. РќР°СЃС‚СЂР°РёРІР°РµРј РїР»РµРµСЂ РґР»СЏ СЂР°Р±РѕС‚С‹ РІ СЂРµР¶РёРјРµ Р¶РёРІС‹С… РѕР±РѕРµРІ
+    p_mpv_set_option_string(mpvCtx, "loop-file", "inf");          // Р‘РµСЃРєРѕРЅРµС‡РЅС‹Р№ РїРѕРІС‚РѕСЂ
+    p_mpv_set_option_string(mpvCtx, "hwdec", "auto-safe");        // РђРїРїР°СЂР°С‚РЅРѕРµ РґРµРєРѕРґРёСЂРѕРІР°РЅРёРµ (D3D11/NVDEC) РґР»СЏ HEVC
+    p_mpv_set_option_string(mpvCtx, "panscan", "1.0");            // Р—Р°РїРѕР»РЅРµРЅРёРµ РІСЃРµРіРѕ СЌРєСЂР°РЅР° Р±РµР· С‡РµСЂРЅС‹С… РїРѕР»РѕСЃ
+    p_mpv_set_option_string(mpvCtx, "no-osc", "yes");             // РћС‚РєР»СЋС‡Р°РµРј СЌРєСЂР°РЅРЅС‹Р№ РёРЅС‚РµСЂС„РµР№СЃ РїР»РµРµСЂР°
+    p_mpv_set_option_string(mpvCtx, "no-osd-bar", "yes");         // РћС‚РєР»СЋС‡Р°РµРј РїРѕР»РѕСЃСѓ РїРµСЂРµРјРѕС‚РєРё
+    p_mpv_set_option_string(mpvCtx, "input-default-bindings", "no");
+    p_mpv_set_option_string(mpvCtx, "input-vo-keyboard", "no");
+    p_mpv_set_option_string(mpvCtx, "mute", "yes");               // Р‘РµР· Р·РІСѓРєР° (СѓР±РµСЂРёС‚Рµ СЌС‚Сѓ СЃС‚СЂРѕРєСѓ, РµСЃР»Рё РЅСѓР¶РµРЅ Р·РІСѓРє)
+
+    if (p_mpv_initialize(mpvCtx) < 0) {
+        StopVideoWallpaper();
+        return false;
+    }
+
+    // 3. Р—Р°РіСЂСѓР¶Р°РµРј РІРёРґРµРѕС„Р°Р№Р»
+    string utf8Path = WideToUtf8(videoFilePath);
+    const char* cmd[] = { "loadfile", utf8Path.c_str(), nullptr };
+    p_mpv_command(mpvCtx, cmd);
+
+    return true;
+}
+
+void SetVideoPaused(bool paused) {
+    if (mpvCtx && p_mpv_set_option_string) {
+        p_mpv_set_option_string(mpvCtx, "pause", paused ? "yes" : "no");
+    }
+}
+
+void StopVideoWallpaper() {
+    if (mpvCtx && p_mpv_terminate_destroy) {
+        p_mpv_terminate_destroy(mpvCtx);
+        mpvCtx = nullptr;
+    }
+    if (hMpvDll) {
+        FreeLibrary(hMpvDll);
+        hMpvDll = nullptr;
+    }
+}
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\video_player.h ===
+#pragma once
+#include <windows.h>
+#include <string>
+
+// Р—Р°РїСѓСЃРєР°РµС‚ РЅР°С‚РёРІРЅС‹Р№ РІРёРґРµРѕРїР»РµРµСЂ libmpv РІРЅСѓС‚СЂРё СѓРєР°Р·Р°РЅРЅРѕРіРѕ РѕРєРЅР° hwnd.
+// Р’РѕР·РІСЂР°С‰Р°РµС‚ true, РµСЃР»Рё РїР»РµРµСЂ СѓСЃРїРµС€РЅРѕ Р·Р°РїСѓС‰РµРЅ.
+bool StartVideoWallpaper(HWND hwnd, const std::wstring& videoFilePath);
+
+// РЎС‚Р°РІРёС‚ РІРёРґРµРѕ РЅР° РїР°СѓР·Сѓ РёР»Рё СЃРЅРёРјР°РµС‚ СЃ РїР°СѓР·С‹
+void SetVideoPaused(bool paused);
+
+// РћСЃС‚Р°РЅР°РІР»РёРІР°РµС‚ РїР»РµРµСЂ Рё РІС‹РіСЂСѓР¶Р°РµС‚ Р±РёР±Р»РёРѕС‚РµРєСѓ libmpv
+void StopVideoWallpaper();
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\wallpaper_loader.cpp ===
+#include "wallpaper_loader.h"
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <sstream>
+#include <iomanip>
+#include <windows.h>
+
+namespace fs = std::filesystem;
+
+static fs::path GetAppDirectory() {
+    wchar_t exePath[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    return fs::path(exePath).parent_path();
+}
+
+static std::string ExtractJsonValue(const std::string& content, const std::string& key) {
+    std::regex re("\"" + key + "\"\\s*:\\s*\"([^\"]+)\"");
+    std::smatch match;
+    if (std::regex_search(content, match, re) && match.size() > 1) {
+        return match[1].str();
+    }
+    return "";
+}
+
+static std::string UrlEncodePath(const std::string& utf8Path) {
+    std::ostringstream escaped;
+    escaped.fill('0');
+    escaped << std::hex << std::uppercase;
+
+    for (unsigned char c : utf8Path) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+            c == '.' || c == '~' || c == '/' || c == ':') {
+            escaped << c;
+        } else {
+            escaped << '%' << std::setw(2) << static_cast<int>(c);
+        }
+    }
+    return escaped.str();
+}
+
+static std::string WideToUtf8(const std::wstring& wstr) {
+    if (wstr.empty()) return "";
+    int size = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string res(size - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(), -1, &res[0], size, nullptr, nullptr);
+    return res;
+}
+
+static std::wstring Utf8ToWide(const std::string& str) {
+    if (str.empty()) return L"";
+    int size = MultiByteToWideChar(CP_UTF8, 0, str.c_str(), -1, nullptr, 0);
+    std::wstring res(size - 1, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, str.c_str(), -1, &res[0], size);
+    return res; 
+}
+
+static std::wstring PathToFileUrl(const fs::path& filePath) { 
+    fs::path absPath = fs::weakly_canonical(filePath);
+    std::string raw = WideToUtf8(absPath.generic_wstring());
+    std::string url = "file:///" + UrlEncodePath(raw);
+    return Utf8ToWide(url);
+}
+
+
+static bool RunPythonSceneParser(const fs::path& appDir, const fs::path& wpDir, fs::path& outHtml) {
+    fs::path scriptPath = appDir / "modules" / "we_parser.py";
+    if (!fs::exists(scriptPath)) {
+        return false;
+    }
+
+    std::wstring cmd = L"python \"" + scriptPath.wstring() + L"\" \"" + wpDir.wstring() + L"\"";
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+
+    WaitForSingleObject(pi.hProcess, 30000);
+    DWORD exitCode = 1;
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    fs::path generatedHtml = wpDir / "_unpacked" / "index.html";
+    if (exitCode == 0 && fs::exists(generatedHtml)) {
+        outHtml = generatedHtml;
+        return true;
+    }
+    return false;
+}
+
+std::wstring ResolveWallpaperUrl(bool& isVideo) {
+    isVideo = false;
+    fs::path appDir = GetAppDirectory();
+    fs::path wallpaperDir = appDir / "wallpaper";
+
+    if (!fs::exists(wallpaperDir) || !fs::is_directory(wallpaperDir)) {
+        return L"";
+    }
+
+    fs::path projectJson = wallpaperDir / "project.json";
+    std::string wpType;
+    std::string mainFile;
+
+    if (fs::exists(projectJson)) {
+        std::ifstream f(projectJson);
+        std::stringstream buf;
+        buf << f.rdbuf();
+        std::string content = buf.str();
+
+        wpType = ExtractJsonValue(content, "type");
+        mainFile = ExtractJsonValue(content, "file");
+        for (auto& ch : wpType) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+
+    // 1. Р’РёРґРµРѕРѕР±РѕРё
+    if (wpType == "video" && !mainFile.empty()) {
+        fs::path videoPath = wallpaperDir / fs::path(Utf8ToWide(mainFile));
+        if (fs::exists(videoPath)) {
+            isVideo = true;
+            return fs::weakly_canonical(videoPath).wstring();
+        }
+    }
+
+    // 2. Р’РµР±-РѕР±РѕРё (HTML)
+    if (wpType == "web" && !mainFile.empty()) {
+        fs::path htmlPath = wallpaperDir / fs::path(Utf8ToWide(mainFile));
+        if (fs::exists(htmlPath)) {
+            return PathToFileUrl(htmlPath);
+        }
+    }
+
+    // 3. 2D-СЃС†РµРЅР° Wallpaper Engine (scene.pkg) -> РїРµСЂРµРґР°РµРј РІ Python
+    fs::path pkgFile = wallpaperDir / "scene.pkg";
+    if (wpType == "scene" || fs::exists(pkgFile)) {
+        fs::path generatedHtml;
+        if (RunPythonSceneParser(appDir, wallpaperDir, generatedHtml)) {
+            return PathToFileUrl(generatedHtml);
+        }
+    }
+    // 4. Р РµР·РµСЂРІРЅС‹Р№ РїРѕРёСЃРє РѕРґРёРЅРѕС‡РЅС‹С… С„Р°Р№Р»РѕРІ РІ РїР°РїРєРµ
+    for (const auto& entry : fs::directory_iterator(wallpaperDir)) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = entry.path().extension().string();
+        for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+        if (ext == ".mp4" || ext == ".webm" || ext == ".mkv") {
+            isVideo = true;
+            return fs::weakly_canonical(entry.path()).wstring();
+        }
+        if (ext == ".html" || ext == ".htm") {
+            return PathToFileUrl(entry.path());
+        }
+    }
+
+    return L"";
+}
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\wallpaper_loader.h ===
+#pragma once
+#include <string>
+
+// Р’РѕР·РІСЂР°С‰Р°РµС‚ URL РґР»СЏ WebView2, Р»РёР±Рѕ РїСЂСЏРјРѕР№ РїСѓС‚СЊ Рє РІРёРґРµРѕС„Р°Р№Р»Сѓ (СѓСЃС‚Р°РЅР°РІР»РёРІР°СЏ isVideo = true)
+std::wstring ResolveWallpaperUrl(bool& isVideo);
+
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\modules\we_parser.py ===
+import sys
+import os
+import json
+import struct
+import shutil
+from pathlib import Path
+
+try:
+    from PIL import Image
+except ImportError:
+    print("ERROR: Pillow is not installed. Run: pip install pillow", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    import lz4.block
+    HAS_LZ4 = True
+except ImportError:
+    HAS_LZ4 = False
+
+
+def unpack_pkg(pkg_path: Path, out_dir: Path):
+    with open(pkg_path, "rb") as f:
+        ver_len = struct.unpack("<I", f.read(4))[0]
+        _version = f.read(ver_len).decode("utf-8", errors="ignore")
+        file_count = struct.unpack("<I", f.read(4))[0]
+        entries = []
+        for _ in range(file_count):
+            name_len = struct.unpack("<I", f.read(4))[0]
+            name = f.read(name_len).decode("utf-8", errors="ignore")
+            offset, size = struct.unpack("<II", f.read(8))
+            entries.append((name, offset, size))
+        data_start = f.tell()
+        for name, offset, size in entries:
+            f.seek(data_start + offset)
+            content = f.read(size)
+            target = out_dir / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "wb") as out_f:
+                out_f.write(content)
+
+
+def decode_tex_to_png(tex_path: Path, unpacked_dir: Path) -> str:
+    """РљРѕРЅРІРµСЂС‚РёСЂСѓРµС‚ .tex РІ .png/.jpg Рё РІРѕР·РІСЂР°С‰Р°РµС‚ РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅС‹Р№ URL РѕС‚ unpacked_dir."""
+    if not tex_path.exists():
+        return ""
+    png_path = tex_path.with_suffix(".png")
+    if png_path.exists():
+        return png_path.relative_to(unpacked_dir).as_posix()
+
+    data = tex_path.read_bytes()
+    png_sig = b"\x89PNG\r\n\x1a\n"
+    jpg_sig = b"\xff\xd8\xff"
+
+    if png_sig in data:
+        png_path.write_bytes(data[data.index(png_sig):])
+        return png_path.relative_to(unpacked_dir).as_posix()
+    if jpg_sig in data:
+        jpg_path = tex_path.with_suffix(".jpg")
+        jpg_path.write_bytes(data[data.index(jpg_sig):])
+        return jpg_path.relative_to(unpacked_dir).as_posix()
+
+    try:
+        texi_idx = data.find(b"TEXI")
+        if texi_idx == -1:
+            return ""
+        pos = texi_idx + 9
+        tex_format, flags, tex_w, tex_h, img_w, img_h, unk = struct.unpack_from("<IIIIIII", data, pos)
+
+        texb_idx = data.find(b"TEXB", pos)
+        if texb_idx == -1:
+            return ""
+        texb_ver = data[texb_idx:texb_idx + 8].decode("ascii", errors="ignore")
+        pos = texb_idx + 9
+
+        _image_count = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        if texb_ver == "TEXB0003":
+            pos += 4
+        elif texb_ver >= "TEXB0004":
+            pos += 8
+
+        _mipmap_count = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        mip_w, mip_h = struct.unpack_from("<II", data, pos)
+        pos += 8
+
+        is_lz4 = 0
+        uncompressed_size = 0
+        if texb_ver >= "TEXB0002":
+            is_lz4, uncompressed_size = struct.unpack_from("<II", data, pos)
+            pos += 8
+
+        byte_size = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        raw_pixels = data[pos:pos + byte_size]
+
+        if is_lz4 == 1:
+            if not HAS_LZ4:
+                return ""
+            raw_pixels = lz4.block.decompress(raw_pixels, uncompressed_size=uncompressed_size)
+
+        img = None
+        if tex_format == 0:
+            img = Image.frombytes("RGBA", (mip_w, mip_h), raw_pixels)
+        elif tex_format == 4:
+            img = Image.frombytes("RGBA", (mip_w, mip_h), raw_pixels, "bcn", (3,))
+        elif tex_format == 6:
+            img = Image.frombytes("RGBA", (mip_w, mip_h), raw_pixels, "bcn", (2,))
+        elif tex_format == 7:
+            img = Image.frombytes("RGBA", (mip_w, mip_h), raw_pixels, "bcn", (1,))
+        elif tex_format == 8:
+            img = Image.frombytes("LA", (mip_w, mip_h), raw_pixels).convert("RGBA")
+        elif tex_format == 9:
+            img = Image.frombytes("L", (mip_w, mip_h), raw_pixels).convert("RGBA")
+
+        if img:
+            if img_w > 0 and img_h > 0 and img_w <= mip_w and img_h <= mip_h:
+                img = img.crop((0, 0, img_w, img_h))
+            img.save(png_path, "PNG")
+            return png_path.relative_to(unpacked_dir).as_posix()
+    except Exception as e:
+        print(f"Failed to decode {tex_path.name}: {e}", file=sys.stderr)
+    return ""
+
+
+def parse_particle_config(particle_rel: str, unpacked_dir: Path) -> dict | None:
+    """Р§РёС‚Р°РµС‚ СЂРµР°Р»СЊРЅС‹Рµ РїР°СЂР°РјРµС‚СЂС‹ С‡Р°СЃС‚РёС† (С‚РµРєСЃС‚СѓСЂСѓ, СЃРєРѕСЂРѕСЃС‚СЊ, СЂР°Р·РјРµСЂ, С†РІРµС‚) РёР· JSON."""
+    p_file = unpacked_dir / particle_rel
+    if not p_file.exists():
+        return None
+    try:
+        p_data = json.loads(p_file.read_text(encoding="utf-8", errors="ignore"))
+        mat_rel = p_data.get("material", "")
+        tex_url = ""
+        is_additive = False
+
+        mat_file = unpacked_dir / mat_rel
+        if mat_file.exists():
+            mat_data = json.loads(mat_file.read_text(encoding="utf-8", errors="ignore"))
+            passes = mat_data.get("passes", [])
+            if passes:
+                if passes[0].get("blending") == "additive":
+                    is_additive = True
+                if passes[0].get("textures"):
+                    tex_rel = passes[0]["textures"][0]
+                    tex_path = unpacked_dir / "materials" / f"{tex_rel}.tex"
+                    tex_url = decode_tex_to_png(tex_path, unpacked_dir)
+
+        # Р§РёС‚Р°РµРј СЃРєРѕСЂРѕСЃС‚СЊ Рё СЂР°Р·РјРµСЂ РёР· РёРЅРёС†РёР°Р»РёР·Р°С‚РѕСЂРѕРІ С‡Р°СЃС‚РёС† WE
+        vx, vy, size, rate = 0.2, 0.8, 16.0, 15
+        for init in p_data.get("initializer", []):
+            iname = init.get("name", "")
+            if iname == "velocityrandom":
+                vmin = [float(x) for x in str(init.get("min", "0 0 0")).split()]
+                vmax = [float(x) for x in str(init.get("max", "0 0 0")).split()]
+                vx = (vmin[0] + vmax[0]) * 0.015
+                vy = -(vmin[1] + vmax[1]) * 0.015  # Р’ WE РѕСЃСЊ Y РЅР°РїСЂР°РІР»РµРЅР° РІРІРµСЂС…
+            elif iname == "sizerandom":
+                smin = float(init.get("min", 15))
+                smax = float(init.get("max", 25))
+                size = max(4.0, min(64.0, (smin + smax) * 0.5))
+
+        for em in p_data.get("emitter", []):
+            if "rate" in em:
+                rate = max(6, min(60, int(float(em["rate"]) * 2.5)))
+
+        return {
+            "name": particle_rel.lower(),
+            "tex": tex_url,
+            "vx": vx,
+            "vy": vy,
+            "size": size,
+            "count": rate,
+            "additive": is_additive
+        }
+    except Exception:
+        return None
+
+
+def build_scene_html(unpacked_dir: Path) -> Path:
+    scene_json_path = unpacked_dir / "scene.json"
+    scene = json.loads(scene_json_path.read_text(encoding="utf-8", errors="ignore"))
+
+    general = scene.get("general", {})
+    ortho = general.get("orthogonalprojection", {})
+    scene_cfg = {
+        "w": ortho.get("width", 1920),
+        "h": ortho.get("height", 1080),
+        "baseTex": "",
+        "depthTex": "",
+        "foliage1": None,
+        "foliage2": None,
+        "shine": None,
+        "particles": []
+    }
+
+    for obj in scene.get("objects", []):
+        if not obj.get("visible", True):
+            continue
+
+        if "particle" in obj:
+            pcfg = parse_particle_config(obj["particle"], unpacked_dir)
+            if pcfg:
+                scene_cfg["particles"].append(pcfg)
+            continue
+
+        if "image" not in obj:
+            continue
+
+        model_path = unpacked_dir / obj["image"]
+        if not model_path.exists():
+            continue
+        model_data = json.loads(model_path.read_text(encoding="utf-8", errors="ignore"))
+        mat_path = unpacked_dir / model_data.get("material", "")
+        if not mat_path.exists():
+            continue
+        mat_data = json.loads(mat_path.read_text(encoding="utf-8", errors="ignore"))
+        tex_name = mat_data["passes"][0]["textures"][0]
+        scene_cfg["baseTex"] = decode_tex_to_png(unpacked_dir / "materials" / f"{tex_name}.tex", unpacked_dir)
+
+        for eff in obj.get("effects", []):
+            if not eff.get("visible", True):
+                continue
+            efile = eff.get("file", "")
+            passes = eff.get("passes", [])
+            if not passes:
+                continue
+            p0 = passes[0]
+            vals = p0.get("constantshadervalues", {})
+            texs = p0.get("textures", [])
+
+            if "foliagesway" in efile and len(texs) > 1 and texs[1]:
+                mask_url = decode_tex_to_png(unpacked_dir / "materials" / f"{texs[1]}.tex", unpacked_dir)
+                item = {
+                    "mask": mask_url,
+                    "speed": float(vals.get("speeduv", 4.5)),
+                    "strength": float(vals.get("strength", 0.38)),
+                    "scale": float(vals.get("scale", 0.5)),
+                    "phase": float(vals.get("phase", 0.0))
+                }
+                if scene_cfg["foliage1"] is None:
+                    scene_cfg["foliage1"] = item
+                else:
+                    scene_cfg["foliage2"] = item
+            elif "depthparallax" in efile and len(texs) > 1 and texs[1]:
+                scene_cfg["depthTex"] = decode_tex_to_png(unpacked_dir / "materials" / f"{texs[1]}.tex", unpacked_dir)
+            elif "shine" in efile and len(texs) > 1 and texs[1]:
+                mask_url = decode_tex_to_png(unpacked_dir / "materials" / f"{texs[1]}.tex", unpacked_dir)
+                scene_cfg["shine"] = {"mask": mask_url}
+
+    # РЎРѕС…СЂР°РЅСЏРµРј РєРѕРЅС„РёРіСѓСЂР°С†РёСЋ Рё РєРѕРїРёСЂСѓРµРј С‡РёСЃС‚С‹Рµ С€Р°Р±Р»РѕРЅС‹ scene.html Рё scene.js
+    cfg_js = "window.SCENE_CONFIG = " + json.dumps(scene_cfg, ensure_ascii=False, indent=2) + ";\n"
+    (unpacked_dir / "scene_config.js").write_text(cfg_js, encoding="utf-8")
+
+    modules_dir = Path(__file__).resolve().parent
+    shutil.copy2(modules_dir / "scene.html", unpacked_dir / "index.html")
+    shutil.copy2(modules_dir / "scene.js", unpacked_dir / "scene.js")
+    return unpacked_dir / "index.html"
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: python we_parser.py <wallpaper_dir>", file=sys.stderr)
+        sys.exit(1)
+
+    wp_dir = Path(sys.argv[1]).resolve()
+    pkg_file = wp_dir / "scene.pkg"
+    unpacked_dir = wp_dir / "_unpacked"
+
+    if not pkg_file.exists():
+        print("ERROR: scene.pkg not found", file=sys.stderr)
+        sys.exit(1)
+
+    if unpacked_dir.exists():
+        shutil.rmtree(unpacked_dir)
+    unpacked_dir.mkdir(parents=True, exist_ok=True)
+
+    unpack_pkg(pkg_file, unpacked_dir)
+    html_path = build_scene_html(unpacked_dir)
+    print(str(html_path))
+
+
+if __name__ == "__main__":
+    main()
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\saves_wp\silco\project.json ===
+{
+	"description" : "е–њж¬ўе°±з»™дёЄиµћеђ§пјЃ",
+	"file" : "arcane-silco.3840x2160.mp4",
+	"general" : 
+	{
+		"properties" : 
+		{
+			"schemecolor" : 
+			{
+				"order" : 0,
+				"text" : "ui_browse_properties_scheme_color",
+				"type" : "color",
+				"value" : "0 0 0"
+			}
+		}
+	},
+	"preview" : null,
+	"tags" : [ "Vehicle" ],
+	"title" : "Ford Mustang GT 2014 (4K)",
+	"type" : "video",
+	"visibility" : "public",
+	"workshopid" : 859669319
+}
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\wallpaper\_unpacked\index.html ===
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+  <canvas id="ptcanvas"></canvas>
+  <script src="scene_config.js"></script>
+  <script src="scene.js"></script>
+</body>
+</html>
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\wallpaper\_unpacked\scene.json ===
+{
+	"camera" : 
+	{
+		"center" : "0.00000 0.00000 -1.00000",
+		"eye" : "0.00000 0.00000 0.00000",
+		"up" : "0.00000 1.00000 0.00000"
+	},
+	"general" : 
+	{
+		"ambientcolor" : "0.30000 0.30000 0.30000",
+		"bloom" : true,
+		"bloomhdrfeather" : 0.1,
+		"bloomhdriterations" : 8,
+		"bloomhdrscatter" : 1.619,
+		"bloomhdrstrength" : 2.0,
+		"bloomhdrthreshold" : 1.0,
+		"bloomstrength" : 0.92000002,
+		"bloomthreshold" : 0.64999998,
+		"bloomtint" : "0.65098 0.00000 1.00000",
+		"camerafade" : true,
+		"cameraparallax" : true,
+		"cameraparallaxamount" : 0.0,
+		"cameraparallaxdelay" : 0.1,
+		"cameraparallaxmouseinfluence" : 0.40000001,
+		"camerapreview" : true,
+		"camerashake" : false,
+		"camerashakeamplitude" : 0.5,
+		"camerashakeroughness" : 1.0,
+		"camerashakespeed" : 0.67000002,
+		"clearcolor" : "0.70000 0.70000 0.70000",
+		"clearenabled" : true,
+		"farz" : 10000.0,
+		"fov" : 50.0,
+		"gravitydirection" : "0.00000 -1.00000 0.00000",
+		"gravitystrength" : 1.0,
+		"hdr" : false,
+		"nearz" : 0.0099999998,
+		"orthogonalprojection" : 
+		{
+			"height" : 1632,
+			"width" : 2912
+		},
+		"perspectiveoverridefov" : 90.0,
+		"skylightcolor" : "0.30000 0.30000 0.30000",
+		"winddirection" : "0.70700 0.70700 0.00000",
+		"windenabled" : true,
+		"windstrength" : 1.0,
+		"zoom" : 1.0
+	},
+	"objects" : 
+	[
+		{
+			"castshadow" : false,
+			"clampuvs" : true,
+			"color" : 
+			{
+				"script" : "/**\n * @param {Vec3} value\n */\nexport function update(value) {\n    const now = new Date();\n    const h = now.getHours() + now.getMinutes() / 60;\n\n    let t = 0; // 0 = day, 1 = night\n\n    // Fade in night: 18 в†’ 20\n    if (h >= 18 && h < 20) {\n        t = (h - 18) / 2;\n    }\n    // Full night: 20 в†’ 6\n    else if (h >= 20 || h < 6) {\n        t = 1;\n    }\n    // Fade out night: 6 в†’ 8\n    else if (h >= 6 && h < 8) {\n        t = 1 - (h - 6) / 2;\n    }\n\n    // Colors as Vec3 (x,y,z)\n    const day   = { x: 1, y: 1, z: 1 };\n    const night = { x: 0xdd / 255, y: 0xe1 / 255, z: 0x00 / 255 };\n\n    return {\n        x: day.x * (1 - t) + night.x * t,\n        y: day.y * (1 - t) + night.y * t,\n        z: day.z * (1 - t) + night.z * t\n    };\n}\n",
+				"value" : "0.83922 0.83922 0.83922"
+			},
+			"disablepropagation" : false,
+			"effects" : 
+			[
+				{
+					"file" : "effects/foliagesway/effect.json",
+					"id" : 93,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"phase" : 0.28999999,
+								"power" : 1.08,
+								"ratio" : 0.31,
+								"scale" : 0.050000001,
+								"scrolldirection" : 0,
+								"speeduv" : 5.0,
+								"strength" : 0.37
+							},
+							"id" : 94,
+							"textures" : [ null, "masks/foliagesway_mask_f1bc88a6", null ]
+						}
+					],
+					"visible" : true
+				},
+				{
+					"file" : "effects/foliagesway/effect.json",
+					"id" : 120,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"phase" : 1,
+								"power" : 1,
+								"ratio" : 0.94999999,
+								"scale" : 0.28999999,
+								"scrolldirection" : 0.0,
+								"speeduv" : 4.0700002,
+								"strength" : 0.41
+							},
+							"id" : 121,
+							"textures" : [ null, "masks/foliagesway_mask_514b01a0", null ]
+						}
+					],
+					"visible" : true
+				},
+				{
+					"file" : "effects/shimmer/effect.json",
+					"id" : 268,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"ui_editor_properties_brightness" : 4.3099999,
+								"ui_editor_properties_color" : "0.7215686274509804 0 1",
+								"ui_editor_properties_delay" : 2.9000001,
+								"ui_editor_properties_direction" : -1.3278067,
+								"ui_editor_properties_granularity" : 5,
+								"ui_editor_properties_offset" : 0.0,
+								"ui_editor_properties_speed" : 0.44999999,
+								"ui_editor_properties_width" : 1.0
+							},
+							"id" : 269,
+							"textures" : [ null, "masks/shimmer_mask_f1777577", null, null ]
+						}
+					],
+					"visible" : true
+				},
+				{
+					"file" : "effects/depthparallax/effect.json",
+					"id" : 216,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"center" : 0,
+								"scale" : "1 1",
+								"sens" : 0
+							},
+							"id" : 217,
+							"textures" : [ null, "splash_depth" ]
+						}
+					],
+					"visible" : true
+				},
+				{
+					"file" : "effects/shine/effect.json",
+					"id" : 360,
+					"name" : "",
+					"passes" : 
+					[
+						{
+							"constantshadervalues" : 
+							{
+								"noiseamount" : 0.0099999998,
+								"noisescale" : 10,
+								"noisespeed" : 0.33000001,
+								"raythreshold" : 
+								{
+									"script" : "/**\n * @param {Vec3} value\n */\nexport function update(value) {\n    const now = new Date();\n    const h = now.getHours() + now.getMinutes() / 60;\n\n    let t = 0; // 0 = day, 1 = night\n\n    // Fade in night: 18 в†’ 20\n    if (h >= 18 && h < 20) {\n        t = (h - 18) / 2;\n    }\n    // Full night: 20 в†’ 6\n    else if (h >= 20 || h < 6) {\n        t = 1;\n    }\n    // Fade out night: 6 в†’ 8\n    else if (h >= 6 && h < 8) {\n        t = 1 - (h - 6) / 2;\n    }\n\n    // Colors as Vec3 (x,y,z)\n    const day   = .48;\n    const night = .14;\n\n    return day * (1 - t) + night * t;\n}\n",
+									"value" : 0.14
+								}
+							},
+							"id" : 361,
+							"textures" : [ null, "masks/shine_downsample2_mask_152449b3", "particle/fog/fog2" ]
+						},
+						{
+							"constantshadervalues" : 
+							{
+								"color" : "1 0.6627450980392157 0.403921568627451",
+								"direction" : -0.58546567,
+								"rayintensity" : 0.63,
+								"raylength" : 0.0099999998,
+								"speed" : 0
+							},
+							"id" : 363
+						},
+						{
+							"constantshadervalues" : 
+							{
+								"scale" : "2 2"
+							},
+							"id" : 364
+						},
+						{
+							"combos" : 
+							{
+								"VERTICAL" : 1
+							},
+							"constantshadervalues" : 
+							{
+								"scale" : "2 2"
+							},
+							"id" : 365
+						},
+						{
+							"id" : 366
+						}
+					],
+					"visible" : true
+				}
+			],
+			"id" : 17,
+			"image" : "models/splash.json",
+			"name" : "splash",
+			"origin" : "1456.00000 816.00000 0.00000",
+			"scale" : "1.05000 1.05000 1.00000",
+			"size" : "2912.00000 1632.00000"
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 29,
+			"instanceoverride" : 
+			{
+				"alpha" : 
+				{
+					"script" : "/**\n * @param {Vec3} value\n */\nexport function update(value) {\n    const now = new Date();\n    const h = now.getHours() + now.getMinutes() / 60;\n\n    let t = 0; // 0 = day, 1 = night\n\n    // Fade in night: 18 в†’ 20\n    if (h >= 18 && h < 20) {\n        t = (h - 18) / 2;\n    }\n    // Full night: 20 в†’ 6\n    else if (h >= 20 || h < 6) {\n        t = 1;\n    }\n    // Fade out night: 6 в†’ 8\n    else if (h >= 6 && h < 8) {\n        t = 1 - (h - 6) / 2;\n    }\n\n    // Colors as Vec3 (x,y,z)\n    const day   = 1;\n    const night = 0;\n\n    return day * (1 - t) + night * t;\n}\n",
+					"value" : 1.0
+				},
+				"colorn" : "0.98039 0.78431 1.00000",
+				"count" : 0.039999999,
+				"id" : 30,
+				"rate" : 0.87
+			},
+			"name" : "Sakura",
+			"origin" : "1456.00000 816.00000 0.00000",
+			"particle" : "particles/presets/leaves5.json",
+			"solid" : true
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 382,
+			"instanceoverride" : 
+			{
+				"alpha" : 
+				{
+					"script" : "/**\n * @param {Vec3} value\n */\nexport function update(value) {\n    const now = new Date();\n    const h = now.getHours() + now.getMinutes() / 60;\n\n    let t = 0; // 0 = day, 1 = night\n\n    // Fade in night: 18 в†’ 20\n    if (h >= 18 && h < 20) {\n        t = (h - 18) / 2;\n    }\n    // Full night: 20 в†’ 6\n    else if (h >= 20 || h < 6) {\n        t = 1;\n    }\n    // Fade out night: 6 в†’ 8\n    else if (h >= 6 && h < 8) {\n        t = 1 - (h - 6) / 2;\n    }\n\n    // Colors as Vec3 (x,y,z)\n    const day   = 0;\n    const night = 1;\n\n    return day * (1 - t) + night * t;\n}\n",
+					"value" : 1.0
+				},
+				"count" : 0.039999999,
+				"id" : 383,
+				"lifetime" : 2.0,
+				"rate" : 0.94999999
+			},
+			"name" : "Leaves (red)",
+			"origin" : "1450.56006 810.56000 0.00000",
+			"particle" : "particles/presets/leaves1.json",
+			"solid" : true
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 35,
+			"instanceoverride" : 
+			{
+				"alpha" : 0.25,
+				"colorn" : "1.00000 0.60392 0.00000",
+				"id" : 36,
+				"size" : 1.2,
+				"speed" : 0.76999998
+			},
+			"name" : "Ember beams",
+			"origin" : "1446.97070 504.35663 0.00000",
+			"particle" : "particles/presets/ember_beams.json",
+			"solid" : true
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 41,
+			"instanceoverride" : 
+			{
+				"colorn" : "0.53725 0.21961 0.00000",
+				"count" : 2.0,
+				"id" : 42,
+				"size" : 5.0
+			},
+			"name" : "Fog (calm)",
+			"origin" : "1467.72046 953.47766 0.00000",
+			"particle" : "particles/presets/fog1.json",
+			"scale" : "2.00000 2.00000 1.00000",
+			"solid" : true
+		},
+		{
+			"angles" : "-0.00000 -0.00000 -0.50961",
+			"disablepropagation" : false,
+			"id" : 68,
+			"instanceoverride" : 
+			{
+				"count" : 0.20999999,
+				"id" : 69
+			},
+			"name" : "Rain perspective",
+			"origin" : "1502.68860 833.58484 0.00000",
+			"particle" : "particles/presets/rainperspective.json",
+			"solid" : true
+		},
+		{
+			"angles" : "0.00000 -0.00000 0.44342",
+			"disablepropagation" : false,
+			"id" : 76,
+			"instanceoverride" : 
+			{
+				"alpha" : 0.49000001,
+				"colorn" : "1.00000 0.67451 0.00000",
+				"id" : 71
+			},
+			"name" : "Light shafts 1 (old)",
+			"origin" : "1211.39087 705.57391 0.00000",
+			"parallaxDepth" : "2.00000 2.00000",
+			"particle" : "particles/presets/light_shafts_0.json",
+			"solid" : true,
+			"visible" : false
+		},
+		{
+			"disablepropagation" : false,
+			"id" : 89,
+			"instanceoverride" : 
+			{
+				"count" : 0.33000001,
+				"id" : 90,
+				"lifetime" : 0.34,
+				"size" : 1.34
+			},
+			"name" : "Rain_secondary",
+			"origin" : "1585.11035 870.82776 0.00000",
+			"particle" : "particles/workshop/2446129945/Rain2.json",
+			"scale" : "1.43543 1.00000 1.00000",
+			"solid" : true
+		}
+	],
+	"version" : 5
+}
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\wallpaper\_unpacked\scene_config.js ===
+window.SCENE_CONFIG = {
+  "w": 2912,
+  "h": 1632,
+  "baseTex": "materials/splash.png",
+  "depthTex": "materials/splash_depth.png",
+  "foliage1": {
+    "mask": "materials/masks/foliagesway_mask_f1bc88a6.png",
+    "speed": 5.0,
+    "strength": 0.37,
+    "scale": 0.050000001,
+    "phase": 0.28999999
+  },
+  "foliage2": {
+    "mask": "materials/masks/foliagesway_mask_514b01a0.png",
+    "speed": 4.0700002,
+    "strength": 0.41,
+    "scale": 0.28999999,
+    "phase": 1.0
+  },
+  "shine": {
+    "mask": "materials/masks/shine_downsample2_mask_152449b3.png"
+  },
+  "particles": [
+    {
+      "name": "particles/presets/leaves5.json",
+      "tex": "",
+      "vx": -2.25,
+      "vy": 1.7249999999999999,
+      "size": 35.0,
+      "count": 50,
+      "additive": false
+    },
+    {
+      "name": "particles/presets/leaves1.json",
+      "tex": "",
+      "vx": -2.25,
+      "vy": 1.7249999999999999,
+      "size": 64.0,
+      "count": 12,
+      "additive": false
+    },
+    {
+      "name": "particles/presets/ember_beams.json",
+      "tex": "",
+      "vx": 0.2,
+      "vy": 0.8,
+      "size": 10.0,
+      "count": 25,
+      "additive": true
+    },
+    {
+      "name": "particles/presets/fog1.json",
+      "tex": "",
+      "vx": 1.575,
+      "vy": -0.0,
+      "size": 64.0,
+      "count": 6,
+      "additive": true
+    },
+    {
+      "name": "particles/presets/rainperspective.json",
+      "tex": "",
+      "vx": 0.0,
+      "vy": 90.0,
+      "size": 5.0,
+      "count": 60,
+      "additive": true
+    },
+    {
+      "name": "particles/workshop/2446129945/rain2.json",
+      "tex": "materials/workshop/2446129945/particle/particles 256x1280 blank.png",
+      "vx": 0.0,
+      "vy": 0.075,
+      "size": 20.0,
+      "count": 60,
+      "additive": false
+    }
+  ]
+};
+
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\wallpaper\project.json ===
+{
+	"contentrating" : "Everyone",
+	"description" : "RuneWords during the day and RuneWords Autumn at night",
+	"file" : "scene.json",
+	"general" : 
+	{
+		"properties" : 
+		{
+			"schemecolor" : 
+			{
+				"order" : 0,
+				"text" : "ui_browse_properties_scheme_color",
+				"type" : "color",
+				"value" : "1 0.39215686274509803 0"
+			}
+		}
+	},
+	"preview" : "preview.jpg",
+	"ratingsex" : "none",
+	"ratingviolence" : "none",
+	"tags" : [ "Medieval" ],
+	"title" : "RuneWords Dynamic",
+	"type" : "scene",
+	"version" : 2,
+	"workshopurl" : "steam://url/CommunityFilePage/3652019453"
+}
+
+=== E:\COCONUT\VScodeProjects\wallpaper cpp&py\main.cpp ===
+#include <windows.h>
+#include <initguid.h>
+#include <string>
+#include <filesystem>
+#include <functional>
+#include <algorithm>
+#include "WebView2.h"
+#include "modules/tray.h"
+#include "modules/wallpaper_loader.h"
+#include "modules/video_player.h"
+
+using namespace std;
+namespace fs = std::filesystem;
+
+DEFINE_GUID(MY_IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
+    0x4e8a3389, 0xc9d8, 0x4bd2, 0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d);
+
+DEFINE_GUID(MY_IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
+    0x6c4819f3, 0xc9b7, 0x4260, 0x81, 0x27, 0xc9, 0xf5, 0xbd, 0xe7, 0xf6, 0x8c);
+
+ICoreWebView2Controller* webviewController = nullptr;
+ICoreWebView2* webview = nullptr;
+
+typedef HRESULT(STDAPICALLTYPE* CreateEnvFunc)(
+    PCWSTR browserExecutableFolder,
+    PCWSTR userDataFolder,
+    ICoreWebView2EnvironmentOptions* environmentOptions,
+    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* environmentCreatedHandler
+);
+
+template <typename Interface, typename... Args>
+class SimpleCallback : public Interface {
+    ULONG refCount = 1;
+    REFIID targetIid;
+    function<HRESULT(Args...)> func;
+public:
+    SimpleCallback(REFIID iid, function<HRESULT(Args...)> f) : targetIid(iid), func(f) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (riid == IID_IUnknown || riid == targetIid) {
+            *ppv = static_cast<Interface*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refCount; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG res = --refCount;
+        if (res == 0) delete this;
+        return res;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(Args... args) override {
+        return func(args...);
+    }
+};
+
+// РџРѕР»РЅР°СЏ РѕС‡РёСЃС‚РєР° РІСЃРµС… РґРІРёР¶РєРѕРІ Рё РІРѕР·РІСЂР°С‚ СЃС‚Р°РЅРґР°СЂС‚РЅС‹С… РѕР±РѕРµРІ Windows
+void CleanupAndExit(HWND hwnd) {
+    KillTimer(hwnd, 1);
+    StopVideoWallpaper();
+
+    if (webview) {
+        webview->Release();
+        webview = nullptr;
+    }
+    if (webviewController) {
+        webviewController->Close();
+        webviewController->Release();
+        webviewController = nullptr;
+    }
+
+    SetParent(hwnd, nullptr);
+    DestroyWindow(hwnd);
+    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, nullptr, SPIF_SENDCHANGE);
+}
+
+
+HWND GetWorkerW() {
+    HWND progman = FindWindowW(L"Progman", nullptr);
+    SendMessageTimeoutW(progman, 0x052C, 0, 0, SMTO_NORMAL, 1000, nullptr);
+
+    HWND workerw = nullptr;
+    EnumWindows([](HWND tophandle, LPARAM topparamhandle) -> BOOL {
+        HWND p = FindWindowExW(tophandle, nullptr, L"SHELLDLL_DefView", nullptr);
+        if (p != nullptr) {
+            HWND* ret = reinterpret_cast<HWND*>(topparamhandle);
+            *ret = FindWindowExW(nullptr, tophandle, L"WorkerW", nullptr);
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&workerw));
+
+    return workerw;
+}
+
+void InitWebView(HWND hwnd, const wstring& fileUrl) {
+    SetEnvironmentVariableW(
+        L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        L"--allow-file-access-from-files --disable-web-security --autoplay-policy=no-user-gesture-required"
+    );
+
+    HMODULE loaderDll = LoadLibraryW(L"WebView2Loader.dll");
+    if (!loaderDll) {
+        MessageBoxW(hwnd, L"РќРµ РЅР°Р№РґРµРЅ С„Р°Р№Р» WebView2Loader.dll!", L"РћС€РёР±РєР°", MB_ICONERROR);
+        return;
+    }
+
+    auto createEnv = (CreateEnvFunc)GetProcAddress(loaderDll, "CreateCoreWebView2EnvironmentWithOptions");
+    if (!createEnv) return;
+
+    auto envHandler = new SimpleCallback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>(
+        MY_IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
+        [hwnd, fileUrl](HRESULT result, ICoreWebView2Environment* env) -> HRESULT {
+            if (FAILED(result) || !env) return result;
+
+            auto ctrlHandler = new SimpleCallback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>(
+                MY_IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
+                [hwnd, fileUrl](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
+                    if (controller) {
+                        webviewController = controller;
+                        webviewController->AddRef();
+                        webviewController->get_CoreWebView2(&webview);
+                    }
+
+                    RECT bounds;
+                    GetClientRect(hwnd, &bounds);
+                    webviewController->put_Bounds(bounds);
+
+                    webview->Navigate(fileUrl.c_str());
+                    return S_OK;
+                });
+
+            env->CreateCoreWebView2Controller(hwnd, ctrlHandler);
+            ctrlHandler->Release();
+            return S_OK;
+        });
+
+    createEnv(nullptr, nullptr, nullptr, envHandler);
+    envHandler->Release();
+}
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (HandleTrayMessage(hwnd, msg, wParam, lParam, [hwnd]() { CleanupAndExit(hwnd); })) {
+        return 0;
+    }
+    
+    switch (msg) {
+    case WM_SIZE:
+        if (webviewController) {
+            RECT bounds;
+            GetClientRect(hwnd, &bounds);
+            webviewController->put_Bounds(bounds);
+        }
+        return 0;
+
+    case WM_DESTROY:
+        RemoveTrayIcon();
+        PostQuitMessage(0);
+        return 0;
+
+    case WM_TIMER:
+    if (wParam == 1 && webview != nullptr) {
+        POINT pt;
+        if (GetCursorPos(&pt)) {
+            int sw = GetSystemMetrics(SM_CXSCREEN);
+            int sh = GetSystemMetrics(SM_CYSCREEN);
+            if (sw > 0 && sh > 0) {
+                double nx = (static_cast<double>(pt.x) / sw - 0.5) * 2.0;
+                double ny = (static_cast<double>(pt.y) / sh - 0.5) * 2.0;
+                wchar_t js[128];
+                swprintf_s(js, L"if(window.onDesktopMouse)window.onDesktopMouse(%.4f,%.4f);", nx, ny);
+                webview->ExecuteScript(js, nullptr);
+            }
+        }
+    }
+    return 0;
+
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+ 
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    const wchar_t CLASS_NAME[] = L"WebWallpaperWindowClass";
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = hInstance;
+    wc.lpszClassName = CLASS_NAME;
+    RegisterClassW(&wc);
+
+    HWND hwnd = CreateWindowExW(
+        0, CLASS_NAME, L"LiveWebWallpaper",
+        WS_POPUP | WS_VISIBLE,
+        0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN),
+        nullptr, nullptr, hInstance, nullptr
+    );
+
+    if (!hwnd) return 0;
+
+    InitTrayIcon(hwnd);
+
+    HWND workerW = GetWorkerW();
+    if (workerW) {
+        SetParent(hwnd, workerW);
+    }
+
+    bool isVideo = false;
+    wstring target = ResolveWallpaperUrl(isVideo);
+
+    if (isVideo) {
+        StartVideoWallpaper(hwnd, target);
+    } else if (!target.empty()) {
+        InitWebView(hwnd, target);
+        SetTimer(hwnd, 1, 33, nullptr);
+    }
+
+    MSG msg = {};
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    CoUninitialize();
+    return 0;
+}
+
